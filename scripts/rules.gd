@@ -6,8 +6,11 @@ enum Mode { CLIMBING, SWINGING, FLYING, FALLING }
 
 # The numbers that change the feel.
 const GRAVITY := 20.0
-const CLIMB_SPEED := 0.9
+const CLIMB_SPEED := 1.1
 const START_HEIGHT := 2.0
+## Arriving high up, he slides down to this far below the lowest branch.
+const SETTLE_BELOW := 2.6
+const SLIDE_SPEED := 7.0
 ## How far from a branch he can still catch it.
 const REACH := 5.8
 const SHORTEST_VINE := 2.0
@@ -18,27 +21,25 @@ const RELEASE_BOOST := 1.1
 ## How near a trunk he must pass to grip it.
 const GRIP := 0.8
 const LOWEST_GRIP := 0.8
-const TREE_HEIGHT := 11.0
-## He can climb to this far below the branch, and always for a moment after gripping.
+## He can climb to this far below the highest branch.
 const BELOW_BRANCH := 1.2
-const LEAST_CLIMB := 1.4
 const GROUND := 0.5
 const BANANA_REACH := 0.95
 ## The first swings run in slow motion.
 const PACE: Array[float] = [0.7, 0.82, 0.92]
-## The swing angle that the bananas in the air are laid out for.
-const BANANA_RELEASE := 0.3
+const TICK := 1.0 / 60.0
 
-var course := Course.new()
+var course: Course
 var mode := Mode.CLIMBING
 var at := Vector2(0.0, START_HEIGHT)
 var velocity := Vector2.ZERO
 ## The tree he is on, or the gap he is crossing.
 var tree := 0
+## The branch of that gap that he holds.
+var held := 0
 var angle := 0.0
 var spin := 0.0
 var vine := 0.0
-var climb_limit := 0.0
 var score := 0
 var trees_crossed := 0
 var over := false
@@ -46,18 +47,26 @@ var over := false
 var bananas := {}
 
 
-func _init() -> void:
-	climb_limit = _limit_for(0, at.y)
-	_lay_bananas()
+func _init(on: Course = null) -> void:
+	course = on if on else Course.new()
+	# A course makes its own Rules to try out a gap, which must not grow it further.
+	if not on:
+		_lay_bananas()
+
+
+static func of_seed(fixed_seed: int) -> Rules:
+	var rules := Rules.new(Course.new(fixed_seed))
+	rules._lay_bananas()
+	return rules
 
 
 func press() -> void:
-	var branch := lit_branch()
-	if branch < 0:
+	var gap := lit_branch()
+	if gap < 0:
 		return
-	var hang := course.branch(branch)
-	var out := at - hang
-	tree = branch
+	held = nearest_branch(gap)
+	var out := at - course.branch(gap, held)
+	tree = gap
 	vine = clampf(out.length(), SHORTEST_VINE, REACH)
 	angle = atan2(out.x, -out.y)
 	spin = velocity.dot(Vector2(cos(angle), sin(angle))) / vine if mode == Mode.FLYING else 0.0
@@ -71,25 +80,37 @@ func release() -> void:
 	mode = Mode.FLYING
 
 
-## The branch a press would catch now, or -1.
+## The gap whose branch a press would catch now, or -1.
 func lit_branch() -> int:
 	if over:
 		return -1
-	match mode:
-		Mode.CLIMBING:
-			if at.y <= climb_limit and at.distance_to(course.branch(tree)) <= REACH:
-				return tree
-		Mode.FLYING:
-			var ahead := tree if at.x < course.along(tree + 1) else tree + 1
-			if at.distance_to(course.branch(ahead)) <= REACH:
-				return ahead
+	var gap := -1
+	if mode == Mode.CLIMBING and at.y <= climb_limit():
+		gap = tree
+	elif mode == Mode.FLYING:
+		gap = tree if at.x < course.along(tree + 1) else tree + 1
+	if gap >= 0 and at.distance_to(course.branch(gap, nearest_branch(gap))) <= REACH:
+		return gap
 	return -1
+
+
+func nearest_branch(gap: int) -> int:
+	var best := 0
+	for k in range(1, course.branch_count(gap)):
+		if at.distance_to(course.branch(gap, k)) < at.distance_to(course.branch(gap, best)):
+			best = k
+	return best
+
+
+func climb_limit() -> float:
+	return course.branch(tree, course.branch_count(tree) - 1).y - BELOW_BRANCH
 
 
 func step(delta: float) -> void:
 	if over:
 		return
 	var time := delta * (PACE[trees_crossed] if trees_crossed < PACE.size() else 1.0)
+	var from := tree
 	match mode:
 		Mode.CLIMBING:
 			_climb(time)
@@ -100,6 +121,8 @@ func step(delta: float) -> void:
 		Mode.FALLING:
 			velocity.y -= GRAVITY * time
 			at += velocity * time
+	if tree != from:
+		_lay_bananas()
 	if at.y <= GROUND:
 		at.y = GROUND
 		over = true
@@ -108,15 +131,19 @@ func step(delta: float) -> void:
 
 
 func _climb(time: float) -> void:
+	var settle := course.branch(tree).y - SETTLE_BELOW
+	if velocity.y < 0.0 and at.y > settle:
+		at.y = maxf(settle, at.y - SLIDE_SPEED * time)
+		return
 	velocity = Vector2(0.0, CLIMB_SPEED)
 	at.y += CLIMB_SPEED * time
-	if at.y > climb_limit:
+	if at.y > climb_limit():
 		mode = Mode.FALLING
 		velocity = Vector2(0.0, -2.0)
 
 
 func _swing(time: float) -> void:
-	var branch := course.branch(tree)
+	var branch := course.branch(tree, held)
 	var room := course.along(tree + 1) - GRIP - 0.2 - branch.x
 	var widest := minf(WIDEST_SWING, asin(clampf(room / vine, 0.0, 1.0)))
 	spin -= GRAVITY / vine * sin(angle) * time
@@ -137,7 +164,7 @@ func _fly(time: float) -> void:
 
 func _try_grip() -> void:
 	var target := tree + 1 if velocity.x > 0.0 else tree
-	if at.y < LOWEST_GRIP or at.y > TREE_HEIGHT or absf(at.x - course.along(target)) > GRIP:
+	if at.y < LOWEST_GRIP or at.y > course.height(target) or absf(at.x - course.along(target)) > GRIP:
 		return
 	# Swinging back past his own trunk is part of the swing.
 	if mode == Mode.SWINGING and target == tree:
@@ -147,13 +174,8 @@ func _try_grip() -> void:
 	tree = target
 	at.x = course.along(tree)
 	mode = Mode.CLIMBING
-	velocity = Vector2.ZERO
-	climb_limit = _limit_for(tree, at.y)
-	_lay_bananas()
-
-
-func _limit_for(i: int, gripped_at: float) -> float:
-	return minf(TREE_HEIGHT, maxf(course.branch(i).y - BELOW_BRANCH, gripped_at + LEAST_CLIMB))
+	# A downward speed marks the slide; the branches of a new tree are read on the next step.
+	velocity = Vector2(0.0, -SLIDE_SPEED)
 
 
 func _pick_bananas() -> void:
@@ -169,40 +191,64 @@ func _lay_bananas() -> void:
 		if gap < tree - 2:
 			bananas.erase(gap)
 	for gap in range(tree, tree + 5):
-		if bananas.has(gap):
-			continue
-		var trunk := course.along(gap)
-		var top := course.branch(gap).y
-		var places: Array[Vector2] = [Vector2(trunk, top - 3.2), Vector2(trunk, top - 2.0)]
-		var flight := flight_path(gap, top - 4.5, BANANA_RELEASE)
-		for part: float in [0.25, 0.5, 0.75]:
-			if not flight.is_empty():
-				places.append(flight[int(part * (flight.size() - 1))])
-		bananas[gap] = places.map(func(p: Vector2) -> Dictionary: return {"at": p, "taken": false})
+		if not bananas.has(gap):
+			bananas[gap] = course.bananas(gap).map(
+				func(p: Vector2) -> Dictionary: return {"at": p, "taken": false}
+			)
 
 
-## Where he flies when he swings from this height and lets go at this angle.
-func flight_path(gap: int, height: float, let_go: float) -> Array[Vector2]:
-	var branch := course.branch(gap)
-	var out := Vector2(course.along(gap), height) - branch
-	var length := clampf(out.length(), SHORTEST_VINE, REACH)
-	var a := atan2(out.x, -out.y)
-	var w := 0.0
-	var room := course.along(gap + 1) - GRIP - 0.2 - branch.x
-	var widest := minf(WIDEST_SWING, asin(clampf(room / length, 0.0, 1.0)))
-	const TICK := 1.0 / 60.0
-	for i in 600:
-		w -= GRAVITY / length * sin(a) * TICK
-		if w * w * length / (2.0 * GRAVITY) + 1.0 - cos(a) < 1.0 - cos(widest):
-			w += (1.0 if w >= 0.0 else -1.0) * PUMP / length * TICK
-		a += w * TICK
-		if w > 0.0 and a >= let_go:
+## The heights on trunk i from which a branch can be grabbed, lowest and highest included.
+func grab_heights(i: int) -> Array[float]:
+	var low := course.branch(i)
+	var across := low.x - course.along(i)
+	var lowest := low.y - sqrt(maxf(REACH * REACH - across * across, 0.0)) + 0.01
+	var highest := course.branch(i, course.branch_count(i) - 1).y - BELOW_BRANCH - 0.01
+	var steps := maxi(ceili((highest - lowest) / 0.4), 1)
+	var heights: Array[float] = []
+	for n in steps + 1:
+		heights.append(lerpf(lowest, highest, float(n) / steps))
+	return heights
+
+
+## Grabs from this height on trunk i and tries letting go at every moment. Returns the flights
+## of the first run of moments long enough to reach the next tree, or else of the longest one.
+func release_window(i: int, height: float) -> Array:
+	var swinger := Rules.new(course)
+	swinger.tree = i
+	swinger.at = Vector2(course.along(i), height)
+	swinger.press()
+	var best := []
+	var run := []
+	for tick in 240:
+		if swinger.mode != Mode.SWINGING:
 			break
-	var p := branch + Vector2(sin(a), -cos(a)) * length
-	var v := Vector2(cos(a), sin(a)) * w * length * RELEASE_BOOST
-	var path: Array[Vector2] = [p]
-	while p.x < course.along(gap + 1) - GRIP and p.y > GROUND:
-		v.y -= GRAVITY * TICK
-		p += v * TICK
-		path.append(p)
+		swinger._swing(TICK)
+		var flight := swinger._flight_across()
+		if not flight.is_empty():
+			run.append(flight)
+			continue
+		if run.size() > best.size():
+			best = run
+		if best.size() >= course.window_needed(i):
+			return best
+		run = []
+	return run if run.size() > best.size() else best
+
+
+## The path of letting go now, or nothing if it does not end on the next tree.
+func _flight_across() -> Array[Vector2]:
+	var path: Array[Vector2] = []
+	if velocity.x <= 0.0:
+		return path
+	var flyer := Rules.new(course)
+	flyer.tree = tree
+	flyer.at = at
+	flyer.velocity = velocity * RELEASE_BOOST
+	flyer.mode = Mode.FLYING
+	var end := course.along(tree + 1) + GRIP
+	while flyer.mode == Mode.FLYING and flyer.at.y > GROUND and flyer.at.x < end:
+		path.append(flyer.at)
+		flyer._fly(TICK)
+	if flyer.mode != Mode.CLIMBING or flyer.tree != tree + 1:
+		path.clear()
 	return path

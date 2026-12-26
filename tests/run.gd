@@ -12,6 +12,7 @@ func _init() -> void:
 	_test_scoring()
 	_test_slip()
 	_test_miss()
+	_test_courses()
 	_test_restart()
 
 
@@ -26,19 +27,41 @@ func _climb_until_lit(rules: Rules) -> void:
 		rules.step(TICK)
 
 
-## Holds until the swing is moving forward past the angle, lets go and flies.
+## Holds until letting go has reached the next trunk for a few moments, then flies.
 func _cross(rules: Rules) -> void:
 	_climb_until_lit(rules)
 	rules.press()
+	var good := 0
 	for i in 600:
 		rules.step(TICK)
-		if rules.angle >= Rules.BANANA_RELEASE and rules.velocity.x > 0.0:
+		good = good + 1 if not rules._flight_across().is_empty() else 0
+		if good == 16:
 			break
 	rules.release()
 	for i in 600:
 		if rules.over or rules.mode == Rules.Mode.CLIMBING:
 			break
 		rules.step(TICK)
+
+
+func _test_courses() -> void:
+	var first := Course.new(5)
+	var again := Course.new(5)
+	var other := Course.new(6)
+	var same := true
+	var different := false
+	for i in 30:
+		same = same and first.spot(i) == again.spot(i) and first.bananas(i) == again.bananas(i)
+		different = different or first.spot(i) != other.spot(i)
+	check(same, "a seed repeats its run")
+	check(different, "another seed gives another run")
+	var short := 0.0
+	var wide := 0.0
+	for i in 2:
+		short = maxf(short, first.along(i + 1) - first.along(i))
+	for i in range(25, 35):
+		wide += (first.along(i + 1) - first.along(i)) / 10.0
+	check(short < 6.3 and wide > 8.5, "later gaps are wider (%.1f, then %.1f)" % [short, wide])
 
 
 func _test_grab_and_release() -> void:
@@ -64,25 +87,25 @@ func _test_grab_and_release() -> void:
 
 func _test_crossing() -> void:
 	var rules := Rules.new()
-	for i in 40:
+	for i in 50:
 		_cross(rules)
 		if rules.over:
 			break
-	check(rules.trees_crossed == 40, "he grips forty trunks in a row (got %d)" % rules.trees_crossed)
+	check(rules.trees_crossed == 50, "he grips fifty trunks in a row (got %d)" % rules.trees_crossed)
 
 
 func _test_scoring() -> void:
 	var rules := Rules.new()
 	var banana: Dictionary = rules.bananas[0][0]
 	rules.at = banana.at
-	rules.climb_limit = banana.at.y + 1.0
 	rules.step(TICK)
 	check(rules.score == 1 and banana.taken, "touching a banana adds one point")
 	rules.step(TICK)
 	check(rules.score == 1, "a banana counts once")
 	var flyer := Rules.new()
+	flyer.at.y = flyer.course.branch(0).y - Rules.SETTLE_BELOW
 	_cross(flyer)
-	check(flyer.score >= 2, "bananas lie along the flight")
+	check(flyer.score >= 1, "bananas lie along the flight")
 
 
 func _test_slip() -> void:

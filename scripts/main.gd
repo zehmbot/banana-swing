@@ -15,6 +15,11 @@ var _ended_for := 0.0
 
 
 func _ready() -> void:
+	# Testers can repeat a run by opening the browser version with ?seed=12.
+	if OS.has_feature("web"):
+		var asked := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('seed') || ''", true))
+		if asked.is_valid_int():
+			rules = Rules.of_seed(asked.to_int())
 	add_child(world)
 	add_child(hud)
 	world.start(rules)
@@ -84,8 +89,9 @@ func state() -> Dictionary:
 	for i in range(rules.tree, rules.tree + 3):
 		var spot := course.spot(i)
 		trunks.append({"tree": i, "x": spot.x, "z": spot.y, "along": course.along(i)})
-		var branch := course.branch(i)
-		branches.append({"gap": i, "along": branch.x, "height": branch.y})
+		for k in course.branch_count(i):
+			var branch := course.branch(i, k)
+			branches.append({"gap": i, "along": branch.x, "height": branch.y})
 		for banana: Dictionary in rules.bananas.get(i, []):
 			if not banana.taken:
 				bananas.append({"along": banana.at.x, "height": banana.at.y})
@@ -94,6 +100,7 @@ func state() -> Dictionary:
 		"screen": Screen.keys()[screen].to_lower(),
 		"score": rules.score,
 		"lives": 0 if rules.over else 1,
+		"seed": course.seed_number,
 		"mode": Rules.Mode.keys()[rules.mode].to_lower(),
 		"tree": rules.tree,
 		"trees_crossed": rules.trees_crossed,

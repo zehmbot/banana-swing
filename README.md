@@ -11,7 +11,8 @@ Windows may show a warning because the file is not signed; choose "More info" an
 ## The test version
 
 Run `PORT=3000 sh start.sh` and open port 3000 in a browser.
-Run `sh test.sh` for the automated tests.
+Open it with ?seed=12 on the address to repeat one run.
+Run `sh test.sh` for the automated tests, which also check 200 runs of 50 trees and take a minute or two.
 
 ## Font
 

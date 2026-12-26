@@ -7,6 +7,8 @@ const LANE := 0.8
 const CAMERA_OFFSET := Vector3(11.0, 2.0, 7.5)
 const LOOK_AHEAD := 3.2
 const CAMERA_EASE := 5.0
+## The height of the trunk mesh before it is stretched to each tree.
+const TRUNK := 12.0
 
 var _rules: Rules
 var _monkey := Monkey.new()
@@ -18,7 +20,7 @@ var _halo: MeshInstance3D
 var _trees := {}
 var _bananas := {}
 var _focus := Vector3.ZERO
-var _lit := -1
+var _lit := Vector2i(-1, 0)
 var _time := 0.0
 
 var _bark := Palette.matte(Palette.PLUM_BROWN)
@@ -29,7 +31,7 @@ var _leaves: Array[StandardMaterial3D] = [
 ]
 var _lit_bark := Palette.matte(Palette.CREAM, 0.9)
 var _yellow := Palette.matte(Palette.BANANA, 0.35)
-var _trunk_mesh := Palette.rod(0.6, 0.4, Rules.TREE_HEIGHT + 1.0)
+var _trunk_mesh := Palette.rod(0.6, 0.4, TRUNK)
 var _clump_mesh := Palette.clump(1.0)
 var _banana_mesh := _curved_banana()
 
@@ -58,7 +60,7 @@ func start(rules: Rules) -> void:
 		banana.queue_free()
 	_trees.clear()
 	_bananas.clear()
-	_lit = -1
+	_lit = Vector2i(-1, 0)
 	_refresh_trees()
 	_focus = _wanted_focus()
 	update(0.0)
@@ -98,23 +100,24 @@ func _show_vine(place: Vector3) -> void:
 	_vine.visible = _rules.mode == Rules.Mode.SWINGING
 	if not _vine.visible:
 		return
-	var hold := _rules.course.to_world(_rules.tree, _rules.course.branch(_rules.tree)) + Vector3(LANE, 0, 0)
+	var hold := _rules.course.to_world(_rules.tree, _rules.course.branch(_rules.tree, _rules.held)) + Vector3(LANE, 0, 0)
 	var along := hold - place
 	_vine.position = place + along * 0.5
 	_vine.basis = Basis(Quaternion(Vector3.UP, along.normalized())).scaled_local(Vector3(1, along.length(), 1))
 
 
 func _show_lit() -> void:
-	var lit := _rules.lit_branch()
+	var gap := _rules.lit_branch()
+	var lit := Vector2i(gap, _rules.nearest_branch(gap) if gap >= 0 else 0)
 	if lit != _lit:
-		if _trees.has(_lit):
-			_trees[_lit].limb.material_override = _bark
-		if _trees.has(lit):
-			_trees[lit].limb.material_override = _lit_bark
+		if _trees.has(_lit.x):
+			_trees[_lit.x].limbs[_lit.y].material_override = _bark
+		if _trees.has(lit.x):
+			_trees[lit.x].limbs[lit.y].material_override = _lit_bark
 		_lit = lit
-	_halo.visible = lit >= 0
-	if lit >= 0:
-		_halo.position = _rules.course.to_world(lit, _rules.course.branch(lit)) + Vector3(LANE, 0, 0)
+	_halo.visible = gap >= 0
+	if gap >= 0:
+		_halo.position = _rules.course.to_world(gap, _rules.course.branch(gap, lit.y)) + Vector3(LANE, 0, 0)
 		_halo.scale = Vector3.ONE * (1.0 + 0.15 * sin(_time * 8.0))
 
 
@@ -151,37 +154,41 @@ func _refresh_trees() -> void:
 			_trees[i].node.reset_physics_interpolation()
 
 
-## Tree i with the branch of the gap after it, and some jungle beyond.
+## Tree i with the branches of the gap after it, and some jungle beyond.
 func _grow_tree(i: int) -> Dictionary:
 	var course := _rules.course
 	var random := RandomNumberGenerator.new()
-	random.seed = i * 7919 + 17
+	random.seed = hash(Vector2i(course.seed_number, i))
 	var node := Node3D.new()
 	add_child(node)
 	var spot := course.spot(i)
 	var base := Vector3(spot.x, 0, spot.y)
-	_trunk(node, base, 1.0, random)
+	_trunk(node, base, course.height(i) + 1.0, random)
 
+	var top := course.branch(i, course.branch_count(i) - 1).y
 	var hold := course.to_world(i, course.branch(i)) + Vector3(LANE, 0, 0)
 	var post := Vector3(hold.x - 4.5, 0, hold.z)
-	_trunk(node, post, (hold.y + 0.8) / (Rules.TREE_HEIGHT + 1.0), random, 0.55)
+	_trunk(node, post, top + 0.8, random, 0.55)
 	var length := hold.x - post.x + 0.3
-	var limb := Palette.shape(node, Palette.rod(0.22, 0.14, length), _bark, Vector3(post.x + length * 0.5, hold.y + 0.14, hold.z))
-	limb.rotation.z = -PI / 2.0
+	var mesh := Palette.rod(0.22, 0.14, length)
+	var limbs: Array[MeshInstance3D] = []
+	for k in course.branch_count(i):
+		var limb := Palette.shape(node, mesh, _bark, Vector3(post.x + length * 0.5, course.branch(i, k).y + 0.14, hold.z))
+		limb.rotation.z = -PI / 2.0
+		limbs.append(limb)
 
 	for j in 4:
 		var far := Vector3(random.randf_range(-30.0, -14.0), 0, spot.y + random.randf_range(-4.0, 4.0))
-		_trunk(node, far, random.randf_range(0.6, 1.2), random)
+		_trunk(node, far, random.randf_range(7.0, 14.0), random)
 	for j in 5:
 		var bush := Vector3(random.randf_range(-8.0, 5.0), 0.1, spot.y + random.randf_range(-4.0, 4.0))
 		Palette.shape(node, _clump_mesh, _leaves[j % 3], bush).scale = Vector3.ONE * random.randf_range(0.3, 0.9)
-	return {"node": node, "limb": limb}
+	return {"node": node, "limbs": limbs}
 
 
-func _trunk(parent: Node3D, base: Vector3, size: float, random: RandomNumberGenerator, width := 1.0) -> void:
-	var height := (Rules.TREE_HEIGHT + 1.0) * size
+func _trunk(parent: Node3D, base: Vector3, height: float, random: RandomNumberGenerator, width := 1.0) -> void:
 	var trunk := Palette.shape(parent, _trunk_mesh, _bark, base + Vector3(0, height * 0.5, 0))
-	trunk.scale = Vector3(width, size, width)
+	trunk.scale = Vector3(width, height / TRUNK, width)
 	for i in 3:
 		var around := Vector3(random.randf_range(-0.9, 0.5), random.randf_range(-0.2, 0.8), random.randf_range(-0.9, 0.9))
 		var leaf := Palette.shape(parent, _clump_mesh, _leaves[i], base + Vector3(0, height, 0) + around)
