@@ -183,7 +183,7 @@ func _show_vine() -> void:
 ## Lights the branch a press would catch. After a run it lights the one he was heading for.
 func _show_lit() -> void:
 	var gap := _rules.tree if _rules.over else _rules.lit_branch()
-	var k := 0 if gap < 0 or _rules.over else _rules.nearest_branch(gap)
+	var k := 0 if gap < 0 or _rules.over else _rules.target_branch(gap)
 	var limb: MeshInstance3D = _trees[gap].limbs[k] if _trees.has(gap) else null
 	var moved := limb != _lit
 	if moved:

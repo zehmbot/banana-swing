@@ -13,6 +13,7 @@ func _init() -> void:
 	_test_scoring()
 	_test_slip()
 	_test_high_landing()
+	_test_top_branch()
 	_test_later_swings()
 	_test_miss()
 	_test_courses()
@@ -46,7 +47,7 @@ func _cross(rules: Rules) -> void:
 	var good := 0
 	for i in 600:
 		rules.step(TICK)
-		good = good + 1 if not rules._flight_across().is_empty() else 0
+		good = good + 1 if rules._lands_across() else 0
 		if good == 16:
 			break
 	rules.release()
@@ -144,6 +145,28 @@ func _test_high_landing() -> void:
 	check(stuck == 0, "after a high landing he slides, then climbs on (%d stuck)" % stuck)
 
 
+## Climbs every trunk with two branches and grabs just before he would slip.
+func _test_top_branch() -> void:
+	var trunks := 0
+	var missed := 0
+	for seed_number in 6:
+		var course := Course.new(seed_number)
+		for i in 15:
+			if course.branch_count(i) == 1:
+				continue
+			var rules := Rules.new(course)
+			rules.tree = i
+			rules.at = Vector2(course.along(i), course.branch(i).y - Rules.SETTLE_BELOW)
+			while rules.at.y < rules.climb_limit() - 0.05:
+				rules.step(TICK)
+			var lit := rules.lit_branch() == i and rules.target_branch(i) == 1
+			rules.press()
+			trunks += 1
+			if not lit or rules.held != 1:
+				missed += 1
+	check(trunks > 0 and missed == 0, "past the bunch the top branch lights and is grabbed (%d of %d did not)" % [missed, trunks])
+
+
 ## The longest run of good moments to let go, for each of the first forward swings.
 func _windows(rules: Rules, swings: int) -> Array[int]:
 	var windows: Array[int] = []
@@ -156,7 +179,7 @@ func _windows(rules: Rules, swings: int) -> Array[int]:
 			break
 		if rules.spin > 0.0:
 			forward = true
-			run = run + 1 if not rules._flight_across().is_empty() else 0
+			run = run + 1 if rules._lands_across() else 0
 			best = maxi(best, run)
 		elif forward:
 			windows.append(best)
@@ -399,8 +422,9 @@ func _test_jungle() -> void:
 			for height: float in rules.grab_heights(i):
 				places.append(Vector2(course.along(i), height))
 			var climbs := places.size()
-			var flights := rules.release_window(i, course.branch(i).y - Rules.SETTLE_BELOW)
-			places.append_array(flights[flights.size() / 2])
+			rules.tree = i
+			var releases := rules.release_window(i, course.branch(i).y - Rules.SETTLE_BELOW)
+			places.append_array(rules.flight_path(releases[releases.size() / 2]))
 			for n in places.size():
 				rules.tree = i
 				rules.mode = Rules.Mode.CLIMBING if n < climbs else Rules.Mode.FLYING
@@ -408,11 +432,12 @@ func _test_jungle() -> void:
 				rules.velocity = Vector2(6, 0)
 				# No easing, so that each place is framed as if the camera had settled there.
 				world.update(0.0)
-				var branch := course.to_world(i, course.branch(i)) + Vector3(World.LANE, 0, 0)
+				var target := rules.target_branch(i)
+				var branch := course.to_world(i, course.branch(i, target)) + Vector3(World.LANE, 0, 0)
 				var trunk := course.to_world(i, Vector2(course.along(i + 1), rules.at.y)) + Vector3(0.6, 0, 0)
 				clear = clear and not (_screened(world, world._monkey.position) or _screened(world, branch) or _screened(world, trunk))
 				if n < climbs:
-					lit = lit and world._lit == world._trees[i].limbs[rules.nearest_branch(i)]
+					lit = lit and world._lit == world._trees[i].limbs[target]
 	check(clear, "no trunk or leaves hide the monkey, the branch or the next trunk")
 	check(lit, "the branch a press would catch is the lit one")
 

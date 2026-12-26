@@ -20,5 +20,7 @@ done
 grep -h FAIL "$logs"/courses* | head -20 || true
 checked=$(awk '/^CHECKED/ { n += $2 } END { print n + 0 }' "$logs"/courses*)
 echo "Checked $checked trees of 10000"
-[ "$failed" = 0 ] && [ "$checked" = 10000 ]
+if [ "$failed" != 0 ] || [ "$checked" != 10000 ]; then
+	exit 1
+fi
 ! grep -q "SCRIPT ERROR" "$logs"/*

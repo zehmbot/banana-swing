@@ -137,9 +137,11 @@ func _lay_bananas(i: int) -> Array:
 	if _branches[i].size() > 1:
 		for k in 3:
 			places.append(Vector2(trunk, low + 0.1 + 0.5 * k))
-	var flights := Rules.new(self).release_window(i, low - Rules.SETTLE_BELOW)
-	if not flights.is_empty():
-		var flight: Array = flights[flights.size() / 2]
+	var swinger := Rules.new(self)
+	swinger.tree = i
+	var releases := swinger.release_window(i, low - Rules.SETTLE_BELOW)
+	if not releases.is_empty():
+		var flight := swinger.flight_path(releases[releases.size() / 2])
 		var count := _random.randi_range(2, 4)
 		for k in count:
 			var part := lerpf(0.15, 0.8, (k + _random.randf_range(0.3, 0.7)) / count)

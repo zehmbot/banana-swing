@@ -23,6 +23,8 @@ const GRIP := 0.8
 const LOWEST_GRIP := 0.8
 ## He can climb to this far below the highest branch.
 const BELOW_BRANCH := 1.2
+## Climbing this far past the lower branch of two, he reaches for the top one.
+const PAST_BRANCH := 0.2
 const GROUND := 0.5
 const BANANA_REACH := 0.95
 ## The first swings run in slow motion.
@@ -64,7 +66,7 @@ func press() -> void:
 	var gap := lit_branch()
 	if gap < 0:
 		return
-	held = nearest_branch(gap)
+	held = target_branch(gap)
 	var out := at - course.branch(gap, held)
 	tree = gap
 	vine = clampf(out.length(), SHORTEST_VINE, REACH)
@@ -89,12 +91,15 @@ func lit_branch() -> int:
 		gap = tree
 	elif mode == Mode.FLYING:
 		gap = tree if at.x < course.along(tree + 1) else tree + 1
-	if gap >= 0 and at.distance_to(course.branch(gap, nearest_branch(gap))) <= REACH:
+	if gap >= 0 and at.distance_to(course.branch(gap, target_branch(gap))) <= REACH:
 		return gap
 	return -1
 
 
-func nearest_branch(gap: int) -> int:
+## The branch of a gap that a press would go for.
+func target_branch(gap: int) -> int:
+	if mode == Mode.CLIMBING and at.y > course.branch(gap).y + PAST_BRANCH:
+		return course.branch_count(gap) - 1
 	var best := 0
 	for k in range(1, course.branch_count(gap)):
 		if at.distance_to(course.branch(gap, k)) < at.distance_to(course.branch(gap, best)):
@@ -210,25 +215,28 @@ func grab_heights(i: int) -> Array[float]:
 	var heights: Array[float] = []
 	for n in steps + 1:
 		heights.append(lerpf(lowest, highest, float(n) / steps))
+	if course.branch_count(i) > 1:
+		# Either side of where the grab moves to the top branch.
+		heights.append_array([low.y + PAST_BRANCH, low.y + PAST_BRANCH + 0.01])
 	return heights
 
 
-## Grabs from this height on trunk i and tries letting go at every moment. Returns the flights
-## of the first run of moments long enough to reach the next tree, or else of the longest one.
-func release_window(i: int, height: float) -> Array:
+## Grabs from this height on trunk i and tries letting go at every moment. Returns the releases,
+## as (at, velocity), of the first run of moments long enough to reach the next tree,
+## or else of the longest one.
+func release_window(i: int, height: float) -> Array[Vector4]:
 	var swinger := Rules.new(course)
 	swinger.tree = i
 	swinger.at = Vector2(course.along(i), height)
 	swinger.press()
-	var best := []
-	var run := []
+	var best: Array[Vector4] = []
+	var run: Array[Vector4] = []
 	for tick in 240:
 		if swinger.mode != Mode.SWINGING:
 			break
 		swinger._swing(TICK)
-		var flight := swinger._flight_across()
-		if not flight.is_empty():
-			run.append(flight)
+		if swinger._lands_across():
+			run.append(Vector4(swinger.at.x, swinger.at.y, swinger.velocity.x, swinger.velocity.y))
 			continue
 		if run.size() > best.size():
 			best = run
@@ -238,20 +246,35 @@ func release_window(i: int, height: float) -> Array:
 	return run if run.size() > best.size() else best
 
 
-## The path of letting go now, or nothing if it does not end on the next tree.
-func _flight_across() -> Array[Vector2]:
-	var path: Array[Vector2] = []
+## Whether letting go now ends on the next tree. It works out where each step of _fly would be
+## without taking them all, which is quick enough to try out trees while the game runs.
+func _lands_across() -> bool:
 	if velocity.x <= 0.0:
-		return path
+		return false
+	var speed := velocity * RELEASE_BOOST
+	var trunk := course.along(tree + 1)
+	var top := course.height(tree + 1)
+	var n := maxi(ceili((trunk - GRIP - at.x) / (speed.x * TICK)), 1)
+	while at.x + speed.x * TICK * n <= trunk + GRIP:
+		var height := at.y + speed.y * TICK * n - GRAVITY * TICK * TICK * n * (n + 1) * 0.5
+		if height <= GROUND:
+			return false
+		if height >= LOWEST_GRIP and height <= top:
+			return true
+		n += 1
+	return false
+
+
+## Where he flies after a release that ends on the next tree.
+func flight_path(released: Vector4) -> Array[Vector2]:
 	var flyer := Rules.new(course)
 	flyer.tree = tree
-	flyer.at = at
-	flyer.velocity = velocity * RELEASE_BOOST
+	flyer.at = Vector2(released.x, released.y)
+	flyer.velocity = Vector2(released.z, released.w) * RELEASE_BOOST
 	flyer.mode = Mode.FLYING
+	var path: Array[Vector2] = []
 	var end := course.along(tree + 1) + GRIP
 	while flyer.mode == Mode.FLYING and flyer.at.y > GROUND and flyer.at.x < end:
 		path.append(flyer.at)
 		flyer._fly(TICK)
-	if flyer.mode != Mode.CLIMBING or flyer.tree != tree + 1:
-		path.clear()
 	return path
