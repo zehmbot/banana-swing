@@ -70,7 +70,7 @@ func _fit() -> void:
 	# The panel stands beside the monkey in a wide window and below him in a narrow one.
 	var wide := size.aspect() >= 1.4
 	_side.anchor_left = 0.52 if wide else 0.0
-	_side.anchor_top = 0.0 if wide else 0.45
+	_side.anchor_top = 0.0 if wide else 0.55
 
 
 func _label(size: int) -> Label:

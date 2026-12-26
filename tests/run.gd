@@ -20,6 +20,7 @@ func _init() -> void:
 	_test_mute()
 	_test_best_shown()
 	await _test_buttons()
+	await _test_jungle()
 	DirAccess.remove_absolute(SAVE)
 	quit(1 if _failures else 0)
 
@@ -270,3 +271,59 @@ func _test_best_shown() -> void:
 	var reopened := _open_game()
 	check(reopened.state().best == 5, "the best count is still there after reopening")
 	reopened.free()
+
+
+## Whether any trunk or leaves stand between the camera and a place.
+func _screened(world: World, place: Vector3) -> bool:
+	for tree: Dictionary in world._trees.values():
+		for mesh: MeshInstance3D in tree.node.get_children():
+			if mesh in tree.limbs:
+				continue
+			var back := mesh.global_transform.affine_inverse()
+			if mesh.get_aabb().intersects_segment(back * world._camera.position, back * place) != null:
+				return true
+	return false
+
+
+func _test_jungle() -> void:
+	var world := World.new()
+	root.add_child(world)
+	await process_frame
+	var clear := true
+	var lit := true
+	for s in 8:
+		var rules := Rules.of_seed(s)
+		world.start(rules)
+		var course := rules.course
+		for i in 15:
+			var places: Array[Vector2] = []
+			for height: float in rules.grab_heights(i):
+				places.append(Vector2(course.along(i), height))
+			var climbs := places.size()
+			var flights := rules.release_window(i, course.branch(i).y - Rules.SETTLE_BELOW)
+			places.append_array(flights[flights.size() / 2])
+			for n in places.size():
+				rules.tree = i
+				rules.mode = Rules.Mode.CLIMBING if n < climbs else Rules.Mode.FLYING
+				rules.at = places[n]
+				rules.velocity = Vector2(6, 0)
+				# No easing, so that each place is framed as if the camera had settled there.
+				world.update(0.0)
+				var branch := course.to_world(i, course.branch(i)) + Vector3(World.LANE, 0, 0)
+				var trunk := course.to_world(i, Vector2(course.along(i + 1), rules.at.y)) + Vector3(0.6, 0, 0)
+				clear = clear and not (_screened(world, world._monkey.position) or _screened(world, branch) or _screened(world, trunk))
+				if n < climbs:
+					lit = lit and world._lit == world._trees[i].limbs[rules.nearest_branch(i)]
+	check(clear, "no trunk or leaves hide the monkey, the branch or the next trunk")
+	check(lit, "the branch a press would catch is the lit one")
+
+	var rules := Rules.of_seed(1)
+	world.start(rules)
+	rules.bananas[0][0].taken = true
+	world.update(TICK)
+	var labels := world._pops.get_children().filter(func(node: Node) -> bool: return node is Label3D)
+	check(labels.size() == 1 and labels[0].text == "+1", "a picked banana floats a +1")
+	world.start(Rules.of_seed(2))
+	await process_frame
+	check(world._pops.get_child_count() == 0, "a new run starts without the last one's pops")
+	world.free()

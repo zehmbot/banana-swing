@@ -52,10 +52,33 @@ static func rod(bottom: float, top: float, length: float, segments := 10) -> Cyl
 	return mesh
 
 
-## A ball with flat faces, for leaves.
+## A lumpy ball with flat faces, for leaves.
 static func clump(radius: float) -> ArrayMesh:
+	var source := ball(radius, 8).get_mesh_arrays()
+	var points: PackedVector3Array = source[Mesh.ARRAY_VERTEX]
+	var order: PackedInt32Array = source[Mesh.ARRAY_INDEX]
 	var tool := SurfaceTool.new()
-	tool.create_from(ball(radius, 8), 0)
-	tool.deindex()
-	tool.generate_normals()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(0, order.size(), 3):
+		var corners: Array[Vector3] = []
+		for k in 3:
+			var point := points[order[i + k]]
+			# The same point must move the same way in every face that shares it.
+			var lump := posmod(hash(Vector3i((point * 100.0).round())), 100) / 100.0
+			corners.append(point * (0.85 + 0.3 * lump))
+		var normal := (corners[2] - corners[0]).cross(corners[1] - corners[0]).normalized()
+		for corner in corners:
+			tool.set_normal(normal)
+			tool.add_vertex(corner)
 	return tool.commit()
+
+
+## A colour that shows as it is, whatever the light and haze.
+static func flat(colour: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colour
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.disable_fog = true
+	if colour.a < 1.0:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return material
