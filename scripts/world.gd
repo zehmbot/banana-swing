@@ -4,11 +4,16 @@ extends Node3D
 
 ## How far the monkey's path lies to the camera side of the trunks.
 const LANE := 0.8
-const CAMERA_OFFSET := Vector3(11.0, 2.0, 7.5)
+const CAMERA_OFFSET := Vector3(5.5, 1.2, 3.7)
 const LOOK_AHEAD := 3.2
 const CAMERA_EASE := 5.0
 ## The height of the trunk mesh before it is stretched to each tree.
 const TRUNK := 12.0
+const TRUNK_FOOT := 0.6
+const TRUNK_CROWN := 0.4
+
+## Whether he looks round at the player, as on the start screen.
+var greeting := true
 
 var _rules: Rules
 var _monkey := Monkey.new()
@@ -20,6 +25,7 @@ var _halo: MeshInstance3D
 var _trees := {}
 var _bananas := {}
 var _focus := Vector3.ZERO
+var _clear := Vector3.ZERO
 var _lit := Vector2i(-1, 0)
 var _time := 0.0
 
@@ -31,7 +37,7 @@ var _leaves: Array[StandardMaterial3D] = [
 ]
 var _lit_bark := Palette.matte(Palette.CREAM, 0.9)
 var _yellow := Palette.matte(Palette.BANANA, 0.35)
-var _trunk_mesh := Palette.rod(0.6, 0.4, TRUNK)
+var _trunk_mesh := Palette.rod(TRUNK_FOOT, TRUNK_CROWN, TRUNK)
 var _clump_mesh := Palette.clump(1.0)
 var _banana_mesh := _curved_banana()
 
@@ -70,16 +76,11 @@ func start(rules: Rules) -> void:
 func update(delta: float) -> void:
 	_time += delta
 	_refresh_trees()
-	var place := _monkey_place()
-	_monkey.position = place
-	var heading := _rules.course.spot(_rules.tree + 1) - _rules.course.spot(_rules.tree)
-	var turn := atan2(-heading.x, -heading.y)
-	_monkey.rotation.y = lerp_angle(_monkey.rotation.y, turn, 1.0 - exp(-10.0 * delta)) if delta > 0.0 else turn
-	_monkey.pose(_rules.mode, _rules.velocity, _rules.angle, delta)
-	_show_vine(place)
+	_pose_monkey(delta)
+	_show_vine()
 	_show_lit()
 	_show_bananas()
-	_focus = _focus.lerp(_wanted_focus(), 1.0 - exp(-CAMERA_EASE * delta))
+	_focus = _monkey.position
 	_camera.position = _focus + CAMERA_OFFSET
 	_camera.look_at(_focus)
 	var narrow := get_viewport().get_visible_rect().size.aspect() < 1.4
@@ -91,18 +92,66 @@ func _monkey_place() -> Vector3:
 	return _rules.course.to_world(_rules.tree, _rules.at) + Vector3(LANE, 0, 0)
 
 
+func _pose_monkey(delta: float) -> void:
+	var course := _rules.course
+	var tree := _rules.tree
+	var heading := course.spot(tree + 1) - course.spot(tree)
+	var yaw := atan2(-heading.x, -heading.y)
+	var next := _monkey_pose()
+	match next:
+		Monkey.Pose.CLIMB:
+			# Facing the trunk, which is straight across the lane from him.
+			yaw = PI / 2.0 + (0.35 if greeting else 0.0)
+		Monkey.Pose.FLAIL:
+			yaw = PI * 1.15
+	# A slipping monkey is drawn a little out from the trunk, so his flailing arms stay out of it.
+	var away := Vector3(0.7, 0, 0.4) if _rules.mode == Rules.Mode.FALLING else Vector3.ZERO
+	_clear = Vector3.ZERO if delta <= 0.0 else _clear.lerp(away, 1.0 - exp(-10.0 * delta))
+	_monkey.position = _monkey_place() + _clear
+	var spot := course.spot(tree)
+	var trunk := Vector3(spot.x, _monkey.position.y, spot.y)
+	var radius := lerpf(TRUNK_FOOT, TRUNK_CROWN, clampf(_rules.at.y / (course.height(tree) + 1.0), 0.0, 1.0))
+	_monkey.pose(next, _rules, yaw, trunk, radius, greeting, delta)
+
+
+func _monkey_pose() -> Monkey.Pose:
+	if _rules.over:
+		return Monkey.Pose.SPRAWL
+	match _rules.mode:
+		Rules.Mode.CLIMBING:
+			return Monkey.Pose.CLIMB
+		Rules.Mode.SWINGING:
+			return Monkey.Pose.SWING
+		Rules.Mode.FLYING:
+			return Monkey.Pose.FLAIL if _missing() else Monkey.Pose.FLY
+	return Monkey.Pose.FLAIL
+
+
+## Whether this flight is dropping with no branch to catch and no trunk within its path.
+func _missing() -> bool:
+	if _rules.velocity.y >= 0.0 or _rules.lit_branch() >= 0:
+		return false
+	if _rules.velocity.x <= 0.0:
+		return _rules.at.y < 2.0
+	var away := _rules.course.along(_rules.tree + 1) - Rules.GRIP - _rules.at.x
+	var time := maxf(away, 0.0) / _rules.velocity.x
+	return _rules.at.y + _rules.velocity.y * time - Rules.GRAVITY * time * time * 0.5 < Rules.LOWEST_GRIP
+
+
 func _wanted_focus() -> Vector3:
 	var ahead := Vector2(_rules.at.x + LOOK_AHEAD, lerpf(clampf(_rules.at.y, 2.0, 9.0), 6.0, 0.5))
 	return _rules.course.to_world(_rules.tree, ahead)
 
 
-func _show_vine(place: Vector3) -> void:
+## The vine he swings on, from the branch to his hands.
+func _show_vine() -> void:
 	_vine.visible = _rules.mode == Rules.Mode.SWINGING
 	if not _vine.visible:
 		return
 	var hold := _rules.course.to_world(_rules.tree, _rules.course.branch(_rules.tree, _rules.held)) + Vector3(LANE, 0, 0)
-	var along := hold - place
-	_vine.position = place + along * 0.5
+	var hands := _monkey.hands()
+	var along := hold - hands
+	_vine.position = hands + along * 0.5
 	_vine.basis = Basis(Quaternion(Vector3.UP, along.normalized())).scaled_local(Vector3(1, along.length(), 1))
 
 

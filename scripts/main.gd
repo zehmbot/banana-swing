@@ -147,6 +147,7 @@ func _sound_since(mode: Rules.Mode, score: int) -> void:
 
 func _play() -> void:
 	screen = Screen.PLAY
+	world.greeting = false
 	hud.set_score(rules.score)
 	hud.show_play()
 
