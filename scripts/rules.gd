@@ -7,7 +7,7 @@ enum Mode { CLIMBING, SWINGING, FLYING, FALLING }
 # The numbers that change the feel.
 const GRAVITY := 20.0
 const CLIMB_SPEED := 1.1
-const START_HEIGHT := 2.0
+const START_HEIGHT := 2.2
 ## Arriving high up, he slides down to this far below the lowest branch.
 const SETTLE_BELOW := 2.6
 const SLIDE_SPEED := 7.0

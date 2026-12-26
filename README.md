@@ -1,6 +1,7 @@
 # Banana Swing
 
 A 3D Windows game made with Godot. Hold the mouse button or space bar to swing, let go to fly, and collect bananas.
+P or Escape pauses, and M turns the sound on and off. The best banana count is saved on your computer.
 
 ## The Windows game
 

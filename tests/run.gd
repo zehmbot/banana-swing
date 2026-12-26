@@ -2,6 +2,7 @@ extends SceneTree
 ## Run with: godot --headless --script res://tests/run.gd
 
 const TICK := 1.0 / 60.0
+const SAVE := "user://test_best.txt"
 
 var _failures := 0
 
@@ -13,7 +14,14 @@ func _init() -> void:
 	_test_slip()
 	_test_miss()
 	_test_courses()
-	_test_restart()
+	_test_saving()
+	await _test_restart()
+	_test_pause()
+	_test_mute()
+	_test_best_shown()
+	await _test_buttons()
+	DirAccess.remove_absolute(SAVE)
+	quit(1 if _failures else 0)
 
 
 func check(passed: bool, what: String) -> void:
@@ -131,14 +139,10 @@ func _test_miss() -> void:
 
 
 func _test_restart() -> void:
-	var game: Node = load("res://scenes/main.tscn").instantiate()
-	root.add_child(game)
+	var game := _open_game()
 	await process_frame
-	var press := InputEventKey.new()
-	press.keycode = KEY_SPACE
-	press.pressed = true
-	var lift: InputEventKey = press.duplicate()
-	lift.pressed = false
+	var press := _key(KEY_SPACE)
+	var lift := _key(KEY_SPACE, false)
 
 	game._unhandled_input(press)
 	check(game.state().screen == "play", "one press starts the game")
@@ -156,4 +160,113 @@ func _test_restart() -> void:
 	game._unhandled_input(press)
 	var state: Dictionary = game.state()
 	check(state.screen == "play" and state.score == 0 and state.trees_crossed == 0, "a fresh press restarts at once")
-	quit(1 if _failures else 0)
+	game.free()
+
+
+## A new game that keeps its best count away from the player's own.
+func _open_game() -> Node:
+	var game: Node = load("res://scenes/main.tscn").instantiate()
+	game.best_path = SAVE
+	root.add_child(game)
+	return game
+
+
+func _key(code: Key, pressed := true) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = pressed
+	return event
+
+
+func _test_saving() -> void:
+	DirAccess.remove_absolute(SAVE)
+	check(Best.read(SAVE) == 0, "a missing save file counts as zero")
+	Best.write(SAVE, 37)
+	check(Best.read(SAVE) == 37, "the best count is saved")
+	for damaged: String in ["", "banana", "-5", "12abc", "99999999999999999999"]:
+		FileAccess.open(SAVE, FileAccess.WRITE).store_string(damaged)
+		check(Best.read(SAVE) == 0, "a damaged save file counts as zero: '%s'" % damaged)
+	var binary := FileAccess.open(SAVE, FileAccess.WRITE)
+	binary.store_buffer(PackedByteArray([255, 0, 128]))
+	binary.close()
+	check(Best.read(SAVE) == 0, "a save file of stray bytes counts as zero")
+
+
+func _test_pause() -> void:
+	var game := _open_game()
+	game._unhandled_input(_key(KEY_P))
+	check(not game.state().paused, "the start screen cannot be paused")
+	for i in 2:
+		game._unhandled_input(_key(KEY_SPACE))
+		game._unhandled_input(_key(KEY_SPACE, false))
+	game._unhandled_input(_key(KEY_SPACE))
+	game._physics_process(TICK)
+	check(game.state().mode == "swinging", "holding swings him")
+	game._unhandled_input(_key(KEY_P))
+	var before: Dictionary = game.state()
+	game._unhandled_input(_key(KEY_SPACE, false))
+	game._unhandled_input(_key(KEY_SPACE))
+	for i in 60:
+		game._physics_process(TICK)
+	var after: Dictionary = game.state()
+	check(after.paused and after.monkey == before.monkey and after.speed == before.speed, "everything stands still while paused")
+	game._unhandled_input(_key(KEY_ESCAPE))
+	check(not game.state().paused and game.state().mode == "swinging", "continuing keeps the same swing")
+	game._physics_process(TICK)
+	check(game.state().swing_angle != before.swing_angle, "the swing carries on")
+	game.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	check(game.state().paused, "losing focus pauses")
+	game._set_paused(false)
+	game.free()
+
+
+func _test_mute() -> void:
+	var game := _open_game()
+	game._unhandled_input(_key(KEY_M))
+	check(game.state().muted and AudioServer.is_bus_mute(0), "M silences every effect")
+	game._unhandled_input(_key(KEY_M))
+	check(not game.state().muted and not AudioServer.is_bus_mute(0), "M brings the sound back")
+	game.hud.sound_pressed.emit()
+	check(game.state().muted, "the sound button mutes too")
+	game.hud.sound_pressed.emit()
+	game.free()
+
+
+func _click(button: Button) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		event.position = button.get_global_rect().get_center()
+		event.global_position = event.position
+		root.push_input(event, true)
+
+
+func _test_buttons() -> void:
+	var game := _open_game()
+	game._unhandled_input(_key(KEY_SPACE))
+	game._unhandled_input(_key(KEY_SPACE, false))
+	await process_frame
+	_click(game.hud._pause)
+	check(game.state().paused and game.state().mode == "climbing", "the Pause button pauses without grabbing")
+	_click(game.hud._pause)
+	check(not game.state().paused and game.state().mode == "climbing", "the Continue button continues without grabbing")
+	_click(game.hud._sound)
+	check(game.state().muted and game.state().mode == "climbing", "the sound button mutes without grabbing")
+	_click(game.hud._sound)
+	game.free()
+
+
+func _test_best_shown() -> void:
+	Best.write(SAVE, 2)
+	var game := _open_game()
+	game._unhandled_input(_key(KEY_SPACE))
+	game.rules.score = 5
+	game.rules.mode = Rules.Mode.FALLING
+	game.rules.at.y = Rules.GROUND
+	game._physics_process(TICK)
+	check(game.hud._lines.text.begins_with("New best: 5"), "a new best shows on the end screen")
+	game.free()
+	var reopened := _open_game()
+	check(reopened.state().best == 5, "the best count is still there after reopening")
+	reopened.free()
