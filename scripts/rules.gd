@@ -134,6 +134,9 @@ func _climb(time: float) -> void:
 	var settle := course.branch(tree).y - SETTLE_BELOW
 	if velocity.y < 0.0 and at.y > settle:
 		at.y = maxf(settle, at.y - SLIDE_SPEED * time)
+		# A position is stored less precisely than settle, so it may never equal it.
+		if is_equal_approx(at.y, settle):
+			velocity = Vector2.ZERO
 		return
 	velocity = Vector2(0.0, CLIMB_SPEED)
 	at.y += CLIMB_SPEED * time

@@ -82,6 +82,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	# A run cut short by closing the window still counts.
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and rules.score > best:
+		Best.write(best_path, rules.score)
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_held.clear()
 		_set_paused(true)
@@ -121,6 +124,8 @@ func _press() -> void:
 
 
 func _release() -> void:
+	if screen != Screen.PLAY:
+		return
 	var mode := rules.mode
 	rules.release()
 	_sound_since(mode, rules.score)

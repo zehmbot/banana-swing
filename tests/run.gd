@@ -12,6 +12,8 @@ func _init() -> void:
 	_test_crossing()
 	_test_scoring()
 	_test_slip()
+	_test_high_landing()
+	_test_later_swings()
 	_test_miss()
 	_test_courses()
 	_test_saving()
@@ -19,6 +21,7 @@ func _init() -> void:
 	_test_pause()
 	_test_mute()
 	_test_best_shown()
+	_test_closing()
 	await _test_buttons()
 	await _test_jungle()
 	DirAccess.remove_absolute(SAVE)
@@ -125,6 +128,92 @@ func _test_slip() -> void:
 	for i in 300:
 		rules.step(TICK)
 	check(rules.over, "the slip ends the run")
+
+
+func _test_high_landing() -> void:
+	var stuck := 0
+	for seed_number in 20:
+		var rules := Rules.of_seed(seed_number)
+		rules.tree = 3
+		rules.at = Vector2(rules.course.along(3), rules.course.branch(3).y + 0.5)
+		rules.velocity = Vector2(0.0, -Rules.SLIDE_SPEED)
+		for i in 600:
+			rules.step(TICK)
+		if rules.mode == Rules.Mode.CLIMBING:
+			stuck += 1
+	check(stuck == 0, "after a high landing he slides, then climbs on (%d stuck)" % stuck)
+
+
+## The longest run of good moments to let go, for each of the first forward swings.
+func _windows(rules: Rules, swings: int) -> Array[int]:
+	var windows: Array[int] = []
+	var run := 0
+	var best := 0
+	var forward := false
+	for tick in 1200:
+		rules._swing(TICK)
+		if rules.mode != Rules.Mode.SWINGING or windows.size() == swings:
+			break
+		if rules.spin > 0.0:
+			forward = true
+			run = run + 1 if not rules._flight_across().is_empty() else 0
+			best = maxi(best, run)
+		elif forward:
+			windows.append(best)
+			forward = false
+			run = 0
+			best = 0
+	return windows
+
+
+func _test_later_swings() -> void:
+	var poor := 0
+	var grabs := 0
+	for seed_number in 4:
+		var course := Course.new(seed_number)
+		var trial := Rules.new(course)
+		for i in 15:
+			for height: float in trial.grab_heights(i):
+				var rules := Rules.new(course)
+				rules.tree = i
+				rules.at = Vector2(course.along(i), height)
+				rules.press()
+				var windows := _windows(rules, 5)
+				grabs += 1
+				if windows.size() < 5 or windows.min() < Course.WINDOW:
+					poor += 1
+	check(poor == 0, "every forward swing has a fair moment to let go (%d of %d grabs did not)" % [poor, grabs])
+	_test_swings_after_a_catch()
+
+
+## Lets go at various moments, catches the same branch again in the air and holds on.
+func _test_swings_after_a_catch() -> void:
+	var poor := 0
+	var catches := 0
+	for let_go in range(8, 150, 8):
+		for flown in range(8, 40, 8):
+			var rules := Rules.new(Course.new(1))
+			rules.press()
+			for i in let_go:
+				rules._swing(TICK)
+			rules.release()
+			for i in flown:
+				rules._fly(TICK)
+			# A catch on the way forward starts part of the way through a swing.
+			if rules.mode != Rules.Mode.FLYING or rules.lit_branch() != 0:
+				continue
+			rules.press()
+			var part := rules.spin > 0.0
+			var windows := _windows(rules, 4)
+			if part:
+				windows.pop_front()
+			# Swinging straight onto the next trunk is a crossing too.
+			if rules.mode == Rules.Mode.CLIMBING:
+				continue
+			catches += 1
+			if windows.is_empty() or windows.min() < Course.WINDOW:
+				poor += 1
+	check(catches > 0 and poor == 0, "so has every swing after a catch (%d of %d did not)" % [poor, catches])
 
 
 func _test_miss() -> void:
@@ -271,6 +360,16 @@ func _test_best_shown() -> void:
 	var reopened := _open_game()
 	check(reopened.state().best == 5, "the best count is still there after reopening")
 	reopened.free()
+
+
+func _test_closing() -> void:
+	Best.write(SAVE, 2)
+	var game := _open_game()
+	game._unhandled_input(_key(KEY_SPACE))
+	game.rules.score = 7
+	game.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	check(Best.read(SAVE) == 7, "closing mid-run keeps a new best")
+	game.free()
 
 
 ## Whether any trunk or leaves stand between the camera and a place.
