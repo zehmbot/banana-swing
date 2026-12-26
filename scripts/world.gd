@@ -24,6 +24,10 @@ var _halo: MeshInstance3D
 var _glow: MeshInstance3D
 var _lamp := OmniLight3D.new()
 var _pops := Node3D.new()
+## The one floating count, shared by bananas picked while it is still showing.
+var _plus: Label3D
+var _plus_count := 0
+var _rise: Tween
 var _trees := {}
 var _bananas := {}
 var _clear := Vector3.ZERO
@@ -66,6 +70,7 @@ func start(rules: Rules) -> void:
 		banana.queue_free()
 	for pop: Node in _pops.get_children():
 		pop.queue_free()
+	_plus = null
 	_trees.clear()
 	_bananas.clear()
 	_lit = null
@@ -239,7 +244,7 @@ func _hang_banana(at: Vector3) -> MeshInstance3D:
 	return node
 
 
-## The picked banana hops, swells and shrinks away while a +1 floats up.
+## The picked banana hops, swells and shrinks away while the count floats up.
 func _pop(banana: MeshInstance3D) -> void:
 	var at := banana.position
 	banana.reparent(_pops)
@@ -248,9 +253,29 @@ func _pop(banana: MeshInstance3D) -> void:
 	bounce.parallel().tween_property(banana, "position", at + Vector3(0, 0.45, 0), 0.12)
 	bounce.tween_property(banana, "scale", Vector3.ZERO, 0.18)
 	bounce.tween_callback(banana.queue_free)
+	_float_count(at)
 
+
+## Floats "+1" up from a picked banana. A pick while it still shows moves it there and
+## adds to it, so that two counts never overlap.
+func _float_count(at: Vector3) -> void:
+	if is_instance_valid(_plus) and not _plus.is_queued_for_deletion():
+		_plus_count += 1
+		_rise.kill()
+	else:
+		_plus_count = 1
+		_plus = _count_label()
+		_pops.add_child(_plus)
+	_plus.text = "+%d" % _plus_count
+	_plus.position = at + Vector3(0, 0.6, 0)
+	_plus.reset_physics_interpolation()
+	_rise = _plus.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	_rise.tween_property(_plus, "position", at + Vector3(0, 1.6, 0), 0.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_rise.tween_callback(_plus.queue_free)
+
+
+static func _count_label() -> Label3D:
 	var plus := Label3D.new()
-	plus.text = "+1"
 	plus.font = Hud.FONT
 	plus.font_size = 96
 	plus.outline_size = 36
@@ -261,12 +286,7 @@ func _pop(banana: MeshInstance3D) -> void:
 	plus.no_depth_test = true
 	plus.render_priority = 2
 	plus.outline_render_priority = 1
-	plus.position = at + Vector3(0, 0.6, 0)
-	_pops.add_child(plus)
-	plus.reset_physics_interpolation()
-	var rise := plus.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
-	rise.tween_property(plus, "position", at + Vector3(0, 1.6, 0), 0.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	rise.tween_callback(plus.queue_free)
+	return plus
 
 
 func _refresh_trees() -> void:

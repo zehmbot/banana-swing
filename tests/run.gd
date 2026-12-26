@@ -422,6 +422,10 @@ func _test_jungle() -> void:
 	world.update(TICK)
 	var labels := world._pops.get_children().filter(func(node: Node) -> bool: return node is Label3D)
 	check(labels.size() == 1 and labels[0].text == "+1", "a picked banana floats a +1")
+	rules.bananas[0][1].taken = true
+	world.update(TICK)
+	labels = world._pops.get_children().filter(func(node: Node) -> bool: return node is Label3D)
+	check(labels.size() == 1 and labels[0].text == "+2", "bananas picked close together share one count")
 	world.start(Rules.of_seed(2))
 	await process_frame
 	check(world._pops.get_child_count() == 0, "a new run starts without the last one's pops")
